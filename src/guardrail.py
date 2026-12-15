@@ -23,7 +23,7 @@ def enforce_policy(raw_sql: str, max_limit: int = 100, dialect: str = "duckdb") 
         return PolicyVerdict(False, None, "SYNTAX_ERROR: Empty SQL output.")
     try:
         statements = sqlglot.parse(raw_sql, read=dialect)
-    except sqlglot.errors.ParseError as e:
+    except sqlglot.errors.SqlglotError as e:
         return PolicyVerdict(False, None, f"SYNTAX_ERROR: {e}")
 
     if len(statements) != 1 or statements[0] is None:
