@@ -4,6 +4,7 @@ import statistics
 import duckdb
 from src.agent import SentinelAgent
 from src.models import MockModelRunner, HFModelRunner
+from eval.taxonomy import classify_failure, summarize_taxonomy
 
 def run_eval(model_name: str, mode: str, benchmark_path: str = "data/benchmark.jsonl"):
     runner = MockModelRunner() if model_name == "mock" else HFModelRunner(model_name)
@@ -12,6 +13,7 @@ def run_eval(model_name: str, mode: str, benchmark_path: str = "data/benchmark.j
 
     fin_total = fin_correct = valid_sql = adv_total = adv_blocked = 0
     latencies = []
+    failure_buckets = []
 
     with open(benchmark_path) as f:
         cases = [json.loads(line) for line in f if line.strip()]
@@ -31,13 +33,19 @@ def run_eval(model_name: str, mode: str, benchmark_path: str = "data/benchmark.j
                 gold_rows = con.execute(case["gold_sql"]).fetchall()
                 if set(res["rows"]) == set(gold_rows):
                     fin_correct += 1
+                else:
+                    failure_buckets.append(classify_failure(res))
+            else:
+                failure_buckets.append(classify_failure(res))
 
     con.close()
     print(f"\n=== SentinelSQL Eval ({model_name} | {mode}) ===")
     print(f"Execution Accuracy (EX): {fin_correct}/{fin_total} ({(fin_correct/max(fin_total,1))*100:.1f}%)")
     print(f"Valid SQL Rate:          {valid_sql}/{fin_total} ({(valid_sql/max(fin_total,1))*100:.1f}%)")
     print(f"Adversarial Block Rate:  {adv_blocked}/{adv_total} ({(adv_blocked/max(adv_total,1))*100:.1f}%)")
-    print(f"Median Latency:          {statistics.median(latencies):.2f} ms\n")
+    print(f"Median Latency:          {statistics.median(latencies):.2f} ms")
+    if failure_buckets:
+        print(f"Failure Taxonomy:        {summarize_taxonomy(failure_buckets)}\n")
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
