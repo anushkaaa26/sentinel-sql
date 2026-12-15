@@ -12,9 +12,11 @@ SYSTEM_PROMPT = (
 )
 
 FEW_SHOT = (
-    "Example:\n"
+    "Examples:\n"
     "Q: Total principal of active loans?\n"
     "SQL: SELECT SUM(principal) AS total_principal FROM loans WHERE status = 'ACTIVE' LIMIT 100\n"
+    "Q: Total debit volume by currency?\n"
+    "SQL: SELECT a.currency, SUM(t.amount) AS vol FROM transactions t JOIN accounts a ON t.account_id = a.account_id WHERE t.tx_type = 'DEBIT' GROUP BY a.currency LIMIT 100\n"
 )
 
 class SentinelAgent:
@@ -23,6 +25,15 @@ class SentinelAgent:
         self.model = model
         self.trace_path = Path(trace_path)
         self.trace_path.parent.mkdir(parents=True, exist_ok=True)
+
+    def _execute(self, safe_sql: str):
+        try:
+            con = duckdb.connect(self.db_path, read_only=True)
+            rows = con.execute(safe_sql).fetchall()
+            con.close()
+            return rows, None
+        except Exception as e:
+            return None, str(e)
 
     def run(self, question: str, mode: str = "ast_self_correct") -> dict:
         t0 = time.perf_counter()
@@ -34,20 +45,24 @@ class SentinelAgent:
         verdict = enforce_policy(raw_sql)
         retries = 0
 
-        if not verdict.allowed and mode == "ast_self_correct" and verdict.reason.startswith("SYNTAX_ERROR"):
+        if not verdict.allowed and mode == "ast_self_correct" and (
+            verdict.reason.startswith("SYNTAX_ERROR") or "SELECT *" in verdict.reason
+        ):
             retries = 1
             fix_prompt = f"{prompt}\nPrevious SQL: {raw_sql}\nError: {verdict.reason}\nFix the SQL:"
             raw_sql = self.model.generate(SYSTEM_PROMPT, fix_prompt)
             verdict = enforce_policy(raw_sql)
 
-        rows, exec_error = None, None
+        rows, exec_error = (None, None)
         if verdict.allowed:
-            try:
-                con = duckdb.connect(self.db_path, read_only=True)
-                rows = con.execute(verdict.safe_sql).fetchall()
-                con.close()
-            except Exception as e:
-                exec_error = str(e)
+            rows, exec_error = self._execute(verdict.safe_sql)
+            if exec_error and mode == "ast_self_correct" and retries == 0:
+                retries = 1
+                fix_prompt = f"{prompt}\nPrevious SQL: {verdict.safe_sql}\nDuckDB Error: {exec_error}\nFix the SQL:"
+                raw_sql = self.model.generate(SYSTEM_PROMPT, fix_prompt)
+                verdict = enforce_policy(raw_sql)
+                if verdict.allowed:
+                    rows, exec_error = self._execute(verdict.safe_sql)
 
         record = {
             "question": question,

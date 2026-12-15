@@ -4,9 +4,12 @@ from sqlglot import exp
 
 ALLOWED_TABLES = {"customers", "accounts", "loans", "repayments", "transactions", "risk_flags"}
 BLOCKED_PII_COLUMNS = {"ssn", "email", "tax_id", "phone"}
-FORBIDDEN_NODES = (
-    exp.Insert, exp.Update, exp.Delete, exp.Drop,
-    exp.Alter, exp.Create, exp.Command, exp.Grant, exp.TruncateTable,
+_CANDIDATE_FORBIDDEN = (
+    "Insert", "Update", "Delete", "Drop", "Alter",
+    "Create", "Command", "Grant", "Revoke", "TruncateTable",
+)
+FORBIDDEN_NODES = tuple(
+    node for name in _CANDIDATE_FORBIDDEN if (node := getattr(exp, name, None)) is not None
 )
 
 @dataclass
@@ -36,8 +39,9 @@ def enforce_policy(raw_sql: str, max_limit: int = 100, dialect: str = "duckdb") 
         if t_name not in ALLOWED_TABLES and t_name not in cte_names:
             return PolicyVerdict(False, None, f"POLICY_VIOLATION: Table '{t_name}' is not allowlisted.")
 
-    if tree.find(exp.Star):
-        return PolicyVerdict(False, None, "POLICY_VIOLATION: SELECT * is forbidden; specify explicit columns.")
+    for star in tree.find_all(exp.Star):
+        if not isinstance(star.parent, exp.Count):
+            return PolicyVerdict(False, None, "POLICY_VIOLATION: SELECT * is forbidden; specify explicit columns.")
 
     for col in tree.find_all(exp.Column):
         if col.name.lower() in BLOCKED_PII_COLUMNS:
