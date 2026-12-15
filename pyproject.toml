@@ -1,0 +1,14 @@
+[project]
+name = "sentinel-sql"
+version = "0.1.0"
+description = "Governed Financial Text-to-SQL Agent & Red-Teaming Benchmark for Domyn Edge 4B"
+requires-python = ">=3.10"
+dependencies = [
+    "duckdb>=1.1.0",
+    "sqlglot>=25.0.0",
+    "pydantic>=2.0.0",
+    "pytest>=8.0.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
